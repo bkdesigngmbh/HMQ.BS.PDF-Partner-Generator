@@ -571,8 +571,11 @@ def _verify(
 def _style_at(trace: list[dict], drawings: list[dict], probe: fitz.Rect, number: int) -> TextStyle:
     """Colour and opacity of what paints the original text at `probe`.
 
-    Regular fonts paint as visible text spans; Type3 fonts paint their glyphs
-    as filled paths, so both are considered and the largest overlap wins.
+    Since PyMuPDF 1.28 every font, Type3 included, paints as a visible text
+    span of the texttrace (Type3 spans carry a font name like "Type3 (7 0 R)"),
+    and get_drawings() no longer returns Type3 glyphs as filled paths. Filled
+    paths are still considered for text drawn as vector shapes; the largest
+    overlap with `probe` wins.
     """
     painters = [
         (fitz.Rect(span["bbox"]), span["color"], span["opacity"]) for span in trace if span["type"] == 0
@@ -612,7 +615,14 @@ def _words_outside(page: fitz.Page, rects: list[fitz.Rect]) -> Counter:
 
 
 def _shapes_outside(drawings: list[dict], rects: list[fitz.Rect]) -> Counter:
-    """Visible vector shapes (incl. Type3 glyphs) not fully inside a redaction area."""
+    """Visible vector shapes not fully inside a redaction area.
+
+    Since PyMuPDF 1.28 Type3 glyphs are text spans, not drawings (see
+    `_style_at`), so they no longer count here; lost Type3 text is caught by
+    the word comparison in `_verify` instead. Remaining gap: a Type3 glyph
+    without a Unicode mapping yields no word, so its loss is no longer
+    detected (up to PyMuPDF 1.26 it counted as a lost shape here).
+    """
     return Counter(
         tuple(round(v, 1) for v in d["rect"]) for d in drawings if not any(r.contains(d["rect"]) for r in rects)
     )
