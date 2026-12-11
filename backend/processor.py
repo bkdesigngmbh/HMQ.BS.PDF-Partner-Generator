@@ -20,20 +20,20 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import fitz
+import pymupdf
 
 FONT_DIR = Path(__file__).parent / "fonts"
 # Liberation Sans is metric-compatible with Arial, the font of the reports.
-FONT_REGULAR = fitz.Font(fontfile=str(FONT_DIR / "LiberationSans-Regular.ttf"))
-FONT_BOLD = fitz.Font(fontfile=str(FONT_DIR / "LiberationSans-Bold.ttf"))
+FONT_REGULAR = pymupdf.Font(fontfile=str(FONT_DIR / "LiberationSans-Regular.ttf"))
+FONT_BOLD = pymupdf.Font(fontfile=str(FONT_DIR / "LiberationSans-Bold.ttf"))
 
 # Page 1: the HMQ banner column (logo, business units, offices, SGS seal)
 # starts at x=488.5 pt; report content ends at x=472.5 pt.
 COVER_BANNER_X = 480.0
 # Page 1: box for the partner logo, top-left aligned with the title text.
-COVER_LOGO_BOX = fitz.Rect(65.5, 74.0, 253.0, 149.0)
+COVER_LOGO_BOX = pymupdf.Rect(65.5, 74.0, 253.0, 149.0)
 # Pages 2+: HMQ logo at 527-551 / 35-59 pt; the header rule at y=63 stays.
-HEADER_LOGO_ZONE = fitz.Rect(525.0, 33.0, 554.0, 61.5)
+HEADER_LOGO_ZONE = pymupdf.Rect(525.0, 33.0, 554.0, 61.5)
 FOOTER_MIN_Y = 760.0
 TEXT_RIGHT_EDGE = 552.0
 AUTHOR_HEADING = "Verfasser des Berichts"
@@ -111,8 +111,8 @@ class Partner:
 @dataclass(eq=False)
 class Line:
     text: str
-    bbox: fitz.Rect
-    origin: fitz.Point
+    bbox: pymupdf.Rect
+    origin: pymupdf.Point
     size: float
 
 
@@ -126,9 +126,9 @@ class TextStyle:
 
 @dataclass
 class PagePlan:
-    redactions: list[fitz.Rect] = field(default_factory=list)
-    texts: list[tuple[fitz.Point, str, fitz.Font, float, TextStyle]] = field(default_factory=list)
-    images: list[tuple[fitz.Rect, bytes]] = field(default_factory=list)
+    redactions: list[pymupdf.Rect] = field(default_factory=list)
+    texts: list[tuple[pymupdf.Point, str, pymupdf.Font, float, TextStyle]] = field(default_factory=list)
+    images: list[tuple[pymupdf.Rect, bytes]] = field(default_factory=list)
 
 
 def decode_base64(value: object, label: str) -> bytes:
@@ -143,7 +143,7 @@ def decode_base64(value: object, label: str) -> bytes:
 def convert(pdf_bytes: bytes, partner: Partner, logo_bytes: bytes) -> tuple[bytes, list[str]]:
     """Returns the partner report and a list of the applied changes."""
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     except Exception as exc:
         raise ConversionError("Die Datei ist kein lesbares PDF.") from exc
     if doc.needs_pass:
@@ -178,7 +178,7 @@ def convert(pdf_bytes: bytes, partner: Partner, logo_bytes: bytes) -> tuple[byte
     return result, changes
 
 
-def read_lines(page: fitz.Page) -> list[Line]:
+def read_lines(page: pymupdf.Page) -> list[Line]:
     """Text lines of a page, top to bottom; touching pieces on one baseline are merged."""
     raw: list[Line] = []
     for block in page.get_text("dict")["blocks"]:
@@ -188,8 +188,8 @@ def read_lines(page: fitz.Page) -> list[Line]:
                 raw.append(
                     Line(
                         "".join(span["text"] for span in spans),
-                        fitz.Rect(line["bbox"]),
-                        fitz.Point(spans[0]["origin"]),
+                        pymupdf.Rect(line["bbox"]),
+                        pymupdf.Point(spans[0]["origin"]),
                         spans[0]["size"],
                     )
                 )
@@ -210,14 +210,14 @@ def read_lines(page: fitz.Page) -> list[Line]:
 
 
 def _plan_cover(
-    page: fitz.Page,
+    page: pymupdf.Page,
     lines: list[Line],
     drawings: list[dict],
-    images: list[fitz.Rect],
+    images: list[pymupdf.Rect],
     plan: PagePlan,
     logo_bytes: bytes,
 ) -> str:
-    def straddles(rect: fitz.Rect) -> bool:
+    def straddles(rect: pymupdf.Rect) -> bool:
         return rect.x0 < COVER_BANNER_X < rect.x1
 
     if not any(d["rect"].x0 >= COVER_BANNER_X for d in drawings):
@@ -230,22 +230,22 @@ def _plan_cover(
         raise ConversionError(
             "Titelseite: Layout weicht von der bekannten Vorlage ab (Banner nicht sauber abtrennbar)."
         )
-    plan.redactions.append(fitz.Rect(COVER_BANNER_X, 0, page.rect.width, page.rect.height))
+    plan.redactions.append(pymupdf.Rect(COVER_BANNER_X, 0, page.rect.width, page.rect.height))
     plan.images.append((_cover_logo_rect(logo_bytes), logo_bytes))
     return "Titelseite: HMQ-Banner entfernt, Partnerlogo eingesetzt"
 
 
-def _cover_logo_rect(logo_bytes: bytes) -> fitz.Rect:
+def _cover_logo_rect(logo_bytes: bytes) -> pymupdf.Rect:
     try:
-        pixmap = fitz.Pixmap(logo_bytes)
+        pixmap = pymupdf.Pixmap(logo_bytes)
     except Exception as exc:
         raise ConversionError("Das Partnerlogo ist kein gültiges Bild.") from exc
     box = COVER_LOGO_BOX
     scale = min(box.width / pixmap.width, box.height / pixmap.height)
-    return fitz.Rect(box.x0, box.y0, box.x0 + pixmap.width * scale, box.y0 + pixmap.height * scale)
+    return pymupdf.Rect(box.x0, box.y0, box.x0 + pixmap.width * scale, box.y0 + pixmap.height * scale)
 
 
-def _plan_header_logos(doc: fitz.Document, drawings: list[list[dict]], plans: list[PagePlan]) -> str:
+def _plan_header_logos(doc: pymupdf.Document, drawings: list[list[dict]], plans: list[PagePlan]) -> str:
     for number in range(1, doc.page_count):
         logo = [d for d in drawings[number] if d["rect"].intersects(HEADER_LOGO_ZONE)]
         if not logo or not all(HEADER_LOGO_ZONE.contains(d["rect"]) for d in logo):
@@ -257,7 +257,7 @@ def _plan_header_logos(doc: fitz.Document, drawings: list[list[dict]], plans: li
 
 
 def _plan_footers(
-    doc: fitz.Document,
+    doc: pymupdf.Document,
     lines: list[list[Line]],
     traces: list[list[dict]],
     drawings: list[list[dict]],
@@ -286,14 +286,14 @@ def _plan_footers(
         if end_x > limit:
             raise ConversionError("Der Partnername ist zu lang für die Fusszeile.")
         box = line.bbox
-        label_probe = fitz.Rect(box.x0, box.y0, box.x0 + 3, box.y1)
-        date_probe = fitz.Rect(box.x1 - 3, box.y0, box.x1, box.y1)
+        label_probe = pymupdf.Rect(box.x0, box.y0, box.x0 + 3, box.y1)
+        date_probe = pymupdf.Rect(box.x1 - 3, box.y0, box.x1, box.y1)
         label_style = _style_at(traces[number], drawings[number], label_probe, number)
         date_style = _style_at(traces[number], drawings[number], date_probe, number)
         plan = plans[number]
         plan.redactions.append(box)
         plan.texts.append((line.origin, label, FONT_BOLD, line.size, label_style))
-        date_origin = fitz.Point(line.origin.x + label_width, line.origin.y)
+        date_origin = pymupdf.Point(line.origin.x + label_width, line.origin.y)
         plan.texts.append((date_origin, date, FONT_REGULAR, line.size, date_style))
     return f"Fusszeile: Partnername eingesetzt ({doc.page_count - 1} Seiten)"
 
@@ -302,7 +302,7 @@ def _plan_author_block(
     lines: list[list[Line]],
     traces: list[list[dict]],
     drawings: list[list[dict]],
-    images: list[list[fitz.Rect]],
+    images: list[list[pymupdf.Rect]],
     plans: list[PagePlan],
     partner: Partner,
 ) -> str:
@@ -349,11 +349,11 @@ def _plan_author_block(
 
     x, y = block[0].origin
     rows = [partner.name, *persons, *partner.address, partner.phone]
-    placed = [(fitz.Point(x, y + k * pitch), row) for k, row in enumerate(rows)]
+    placed = [(pymupdf.Point(x, y + k * pitch), row) for k, row in enumerate(rows)]
     contact_y = y + (len(rows) - 1) * pitch + contact_gap
-    placed += [(fitz.Point(x, contact_y + k * pitch), row) for k, row in enumerate(partner.contact_lines)]
+    placed += [(pymupdf.Point(x, contact_y + k * pitch), row) for k, row in enumerate(partner.contact_lines)]
 
-    area = fitz.Rect(heading.bbox.x0 - 0.5, block[0].bbox.y0, TEXT_RIGHT_EDGE, block[-1].bbox.y1 + 1.5)
+    area = pymupdf.Rect(heading.bbox.x0 - 0.5, block[0].bbox.y0, TEXT_RIGHT_EDGE, block[-1].bbox.y1 + 1.5)
     limit = _content_top_below(lines[number], drawings[number], images[number], area, exclude=block)
     if placed[-1][0].y + 0.3 * size > limit - 1:
         raise ConversionError("Verfasser-Block: Partneradresse passt nicht in den vorhandenen Platz.")
@@ -369,7 +369,7 @@ def _plan_body_mentions(
     lines: list[list[Line]],
     traces: list[list[dict]],
     drawings: list[list[dict]],
-    images: list[list[fitz.Rect]],
+    images: list[list[pymupdf.Rect]],
     plans: list[PagePlan],
     partner: Partner,
 ) -> list[str]:
@@ -429,7 +429,7 @@ def _plan_paragraph(
     number: int,
     page_lines: list[Line],
     drawings: list[dict],
-    images: list[fitz.Rect],
+    images: list[pymupdf.Rect],
     plan: PagePlan,
     paragraph: list[Line],
     text: str,
@@ -450,7 +450,7 @@ def _plan_paragraph(
     )
 
     rows = _wrap(text.split(), size, width)
-    area = fitz.Rect(x0, first.bbox.y0, right, paragraph[-1].bbox.y1)
+    area = pymupdf.Rect(x0, first.bbox.y0, right, paragraph[-1].bbox.y1)
     limit = _content_top_below(page_lines, drawings, images, area, exclude=paragraph)
     if first.origin.y + (len(rows) - 1) * pitch + 0.3 * size > limit - 1:
         raise ConversionError(
@@ -465,7 +465,7 @@ def _plan_paragraph(
         gap = (width - sum(widths)) / (len(row) - 1) if justified and not last_row and len(row) > 1 else space
         x = x0
         for word, word_width in zip(row, widths):
-            plan.texts.append((fitz.Point(x, y), word, FONT_REGULAR, size, style))
+            plan.texts.append((pymupdf.Point(x, y), word, FONT_REGULAR, size, style))
             x += word_width + gap
     plan.redactions.extend(line.bbox for line in paragraph)
 
@@ -491,13 +491,13 @@ def _wrap(words: list[str], size: float, width: float) -> list[list[str]]:
 def _content_top_below(
     lines: list[Line],
     drawings: list[dict],
-    images: list[fitz.Rect],
-    area: fitz.Rect,
+    images: list[pymupdf.Rect],
+    area: pymupdf.Rect,
     exclude: list[Line],
 ) -> float:
     """Top edge of the nearest content below `area` that overlaps it horizontally."""
 
-    def below(rect: fitz.Rect) -> bool:
+    def below(rect: pymupdf.Rect) -> bool:
         return rect.y0 >= area.y1 and rect.x1 > area.x0 and rect.x0 < area.x1
 
     tops = [line.bbox.y0 for line in lines if below(line.bbox) and all(line is not e for e in exclude)]
@@ -506,18 +506,18 @@ def _content_top_below(
     return min(tops, default=FOOTER_MIN_Y)
 
 
-def _apply(page: fitz.Page, plan: PagePlan) -> None:
+def _apply(page: pymupdf.Page, plan: PagePlan) -> None:
     for rect in plan.redactions:
         page.add_redact_annot(rect, fill=False)
     if plan.redactions:
         page.apply_redactions(
-            images=fitz.PDF_REDACT_IMAGE_NONE,
-            graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
-            text=fitz.PDF_REDACT_TEXT_REMOVE,
+            images=pymupdf.PDF_REDACT_IMAGE_NONE,
+            graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+            text=pymupdf.PDF_REDACT_TEXT_REMOVE,
         )
-    writers: dict[TextStyle, fitz.TextWriter] = {}
+    writers: dict[TextStyle, pymupdf.TextWriter] = {}
     for origin, text, font, size, style in plan.texts:
-        writer = writers.setdefault(style, fitz.TextWriter(page.rect))
+        writer = writers.setdefault(style, pymupdf.TextWriter(page.rect))
         writer.append(origin, text, font=font, fontsize=size)
     for style, writer in writers.items():
         writer.write_text(page, color=style.color, opacity=style.opacity)
@@ -528,7 +528,7 @@ def _apply(page: fitz.Page, plan: PagePlan) -> None:
 def _verify(
     pdf_bytes: bytes, partner: Partner, expected_words: list[Counter], expected_shapes: list[Counter]
 ) -> None:
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     problems: list[str] = []
     if doc.page_count != len(expected_words):
         problems.append("Seitenzahl hat sich verändert")
@@ -568,14 +568,17 @@ def _verify(
         raise ConversionError("Endkontrolle fehlgeschlagen: " + "; ".join(problems[:15]))
 
 
-def _style_at(trace: list[dict], drawings: list[dict], probe: fitz.Rect, number: int) -> TextStyle:
+def _style_at(trace: list[dict], drawings: list[dict], probe: pymupdf.Rect, number: int) -> TextStyle:
     """Colour and opacity of what paints the original text at `probe`.
 
-    Regular fonts paint as visible text spans; Type3 fonts paint their glyphs
-    as filled paths, so both are considered and the largest overlap wins.
+    Since PyMuPDF 1.28 every font, Type3 included, paints as a visible text
+    span of the texttrace (Type3 spans carry a font name like "Type3 (7 0 R)"),
+    and get_drawings() no longer returns Type3 glyphs as filled paths. Filled
+    paths are still considered for text drawn as vector shapes; the largest
+    overlap with `probe` wins.
     """
     painters = [
-        (fitz.Rect(span["bbox"]), span["color"], span["opacity"]) for span in trace if span["type"] == 0
+        (pymupdf.Rect(span["bbox"]), span["color"], span["opacity"]) for span in trace if span["type"] == 0
     ]
     painters += [(d["rect"], d["fill"], d["fill_opacity"]) for d in drawings if d.get("fill")]
     best, best_area = None, 0.0
@@ -599,34 +602,41 @@ def _rgb(color: tuple[float, ...]) -> tuple[float, float, float]:
     raise ConversionError("Unbekannter Farbraum im Original.")
 
 
-def _line_start(line: Line) -> fitz.Rect:
-    return fitz.Rect(line.bbox.x0, line.bbox.y0, line.bbox.x0 + 3, line.bbox.y1)
+def _line_start(line: Line) -> pymupdf.Rect:
+    return pymupdf.Rect(line.bbox.x0, line.bbox.y0, line.bbox.x0 + 3, line.bbox.y1)
 
 
-def _words_outside(page: fitz.Page, rects: list[fitz.Rect]) -> Counter:
+def _words_outside(page: pymupdf.Page, rects: list[pymupdf.Rect]) -> Counter:
     words: Counter = Counter()
     for word in page.get_text("words"):
-        if not _is_covered(fitz.Rect(word[:4]), rects):
+        if not _is_covered(pymupdf.Rect(word[:4]), rects):
             words[word[4]] += 1
     return words
 
 
-def _shapes_outside(drawings: list[dict], rects: list[fitz.Rect]) -> Counter:
-    """Visible vector shapes (incl. Type3 glyphs) not fully inside a redaction area."""
+def _shapes_outside(drawings: list[dict], rects: list[pymupdf.Rect]) -> Counter:
+    """Visible vector shapes not fully inside a redaction area.
+
+    Since PyMuPDF 1.28 Type3 glyphs are text spans, not drawings (see
+    `_style_at`), so they no longer count here; lost Type3 text is caught by
+    the word comparison in `_verify` instead. Remaining gap: a Type3 glyph
+    without a Unicode mapping yields no word, so its loss is no longer
+    detected (up to PyMuPDF 1.26 it counted as a lost shape here).
+    """
     return Counter(
         tuple(round(v, 1) for v in d["rect"]) for d in drawings if not any(r.contains(d["rect"]) for r in rects)
     )
 
 
-def _is_covered(rect: fitz.Rect, areas: list[fitz.Rect]) -> bool:
-    center = fitz.Point((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2)
+def _is_covered(rect: pymupdf.Rect, areas: list[pymupdf.Rect]) -> bool:
+    center = pymupdf.Point((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2)
     return any(area.contains(center) for area in areas)
 
 
-def _content_images(page: fitz.Page) -> list[fitz.Rect]:
+def _content_images(page: pymupdf.Page) -> list[pymupdf.Rect]:
     """Image areas except the page-wide background pattern of the HTML2PDF export."""
     page_area = page.rect.width * page.rect.height
-    rects = [fitz.Rect(info["bbox"]) for info in page.get_image_info()]
+    rects = [pymupdf.Rect(info["bbox"]) for info in page.get_image_info()]
     return [rect for rect in rects if rect.width * rect.height < 0.9 * page_area]
 
 
